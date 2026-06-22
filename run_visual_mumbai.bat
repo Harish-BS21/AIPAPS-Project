@@ -1,0 +1,16 @@
+@echo off
+echo Starting ARIPAS Dashboard...
+if exist ".venv\Scripts\python.exe" (
+    start "AIPAPS Dashboard" cmd /k ".venv\Scripts\python.exe -m streamlit run dashboard.py"
+    echo Waiting for dashboard to initialize...
+    timeout /t 5
+    echo Starting Mumbai AAIB Scenario Simulation...
+    .venv\Scripts\python.exe simulation_mumbai.py
+) else (
+    start "AIPAPS Dashboard" cmd /k "streamlit run dashboard.py"
+    echo Waiting for dashboard to initialize...
+    timeout /t 5
+    echo Starting Mumbai AAIB Scenario Simulation...
+    python simulation_mumbai.py
+)
+pause

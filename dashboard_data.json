@@ -1,0 +1,30 @@
+{
+  "aircraft": [
+    {
+      "callsign": "SWA708",
+      "lat": 30.198000000000008,
+      "lon": -97.6695,
+      "alt": 485.56430446194224,
+      "speed": 0.0,
+      "heading": 175.0,
+      "on_ground": false
+    },
+    {
+      "callsign": "FDX1432",
+      "lat": 30.280184045646482,
+      "lon": -97.67857312556407,
+      "alt": 1745.0680342116532,
+      "speed": 140.0,
+      "heading": 175.0,
+      "on_ground": false
+    }
+  ],
+  "alerts": [],
+  "weather": {
+    "visibility": 0.2,
+    "wind_speed": 5.0,
+    "precipitation": 0.0
+  },
+  "simulation_time": 128.0,
+  "last_update": "2026-06-21T11:56:56.913475"
+}

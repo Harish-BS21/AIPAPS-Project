@@ -1,0 +1,174 @@
+
+AIPAPS SYSTEM COMPREHENSIVE TECHNICAL REFERENCE
+=============================================
+
+### ✈️ SYSTEM OVERVIEW (Simplified)
+Imagine this system as a pair of "Digital Eyes and Ears" for the airport.
+1. **It Watches (Sensors):** Just like a car has parking sensors, this system uses Radar, GPS, and other data to know exactly where every plane is.
+2. **It Predicts (The Brain):** It doesn't just look at where a plane *is*; it calculates where it *will be* in the next few seconds using physics (speed, acceleration).
+3. **It Protects (Safety Net):** If it sees two planes getting too close, or a plane landing on a runway that isn't clear, it instantly sends a warning to the pilots.
+4. **It Filters (Smart Alerts):** Pilots are busy. The system is smart enough not to bother them with "Nuisance Alerts" (like telling a plane taking off at high speed to STOP, which is dangerous). It only sends critical warnings when it matters most.
+
+---
+
+This document provides a deep-dive technical reference for the AIPAPS (Advanced Integration of Pilot Alerting & Positioning System) codebase. It details the architecture, algorithms, and specific responsibilities of every file in this directory.
+
+1. CORE SYSTEM LOGIC (The "Brain")
+==================================
+These files constitute the runtime engine of the safety-critical system.
+
+- RIPS_core.py [CRITICAL]
+  The central decision-making engine. It orchestrates the entire conflict detection pipeline.
+  * **Class `RIPS`**: The main controller.
+  * **Key Method `detect_conflicts()`**: Runs continuously (suggested 5-10Hz). It iterates through all active runways and:
+      1. Identifies aircraft "On Runway" vs "Approaching".
+      2. Checks for conflicts like "Runway Occupied" or "Simultaneous Approach".
+      3. triggers `_raise_alert` if separation rules are violated.
+  * **Key Method `calculate_ttr(aircraft, runway)`**:
+      - Algorithm: Second-Order Kinematics.
+      - Formula: $t = \frac{-v + \sqrt{v^2 + 2ad}}{a}$
+      - Purpose: Predicts arrival time accounting for acceleration (takeoff) or deceleration (landing), significantly reducing false alarms compared to linear models.
+  * **Key Method `calculate_rot(aircraft)`**:
+      - Algorithm: Dynamic lookup based on `WakeTurbulenceCategory`.
+      - Logic: Heavy aircraft (~2000m roll) need more time than Light (~1000m).
+      - Modifier: Increases ROT by 1.2x if weather reports precipitation.
+  * **Safety Inhibition**:
+      - **Takeoff**: Ignores `DIRECTIVE` alerts if speed > 80kts (V1 regime).
+      - **Landing**: Ignores `CAUTION` alerts if altitude < 50ft (Flare).
+
+- FusionEngine.py [CRITICAL]
+  The sensor processing unit. It ingests raw surveillance data and creates a "Single Trusted Source of Truth".
+  * **Class `FusionEngine`**: Manages a dictionary of `Track` objects.
+  * **Class `Track`**: Represents a physical aircraft. It holds a history of `SensorUpdate`s.
+  * **Method `_fuse()`**:
+      - Logic: Weighted Average based on sensor variance.
+      - Weights: LDACS/GPS ($\sigma=5m$) are trusted more than Radar ($\sigma=15m$).
+  * **Method `_validate_integrity()`**:
+      - Logic: Cross-checks GPS-based sources (ADS-B/LDACS) against non-cooperative sources (Radar).
+      - Rule: If $Distance(S_{adsb}, S_{radar}) > 15m$, set `integrity_flag = True`.
+
+- CommunicationManager.py [CRITICAL]
+  The datalink router. Handles the transmission of alerts to the cockpit to ensure timely delivery.
+  * **Class `CommunicationManager`**: Manages abstract `TransmissionChannel`s.
+  * **Method `send_alert(alert)`**:
+      - Logic: Routing based on `AlertLevel`.
+      - **Priority 0/1 (Directive/Warning)**: MUST use `LDACS` (Latency < 0.5s).
+      - **Priority 2/3 (Caution/Advisory)**: Can use `VDL Mode 2` or `ACARS` (Latency 2-5s).
+
+- Datatypes.py
+  Defines the rigorous data structures used for type safety and code clarity.
+  * **DataClasses**: `AircraftState` (physics), `Position` (lat/lon/alt), `Runway` (geometry), `Alert` (metadata).
+  * **Enums**:
+      - `SensorType`: RADAR, ADS_B, MLAT, LDACS.
+      - `WakeTurbulenceCategory`: LIGHT, MEDIUM, HEAVY.
+      - `AlertLevel`: CAUTION, WARNING, DIRECTIVE.
+
+- Constants.py
+  Configuration file containing physics constants and system constraints.
+  * `EARTH_RADIUS_METERS`: 6371000 (for Haversine).
+  * `METERS_PER_DEGREE_LAT`: 111132.9.
+  * `ICAO_ALERT_PRIORITIES`: Mapping of alert types to urgency.
+
+- Spatial_indexing.py
+  Performance optimization module.
+  * **Class `SpatialIndex`**: Uses partitioning (e.g., Grid or QuadTree) to quickly find aircraft within a specific radius.
+  * **Purpose**: Prevents $O(N^2)$ distance checks, essential for scaling to busy airports like Haneda or Mumbai.
+
+- utils_icao_compliance.py
+  Helper function library.
+  * Contains standard functions to format data according to ICAO SURF-IA standards or convert units (Knots <-> m/s).
+
+
+2. SIMULATION SCENARIOS (The "Testbed")
+=======================================
+These scripts simulate specific, complex operational environments to validate the logic.
+
+- simulation_jal516.py
+  **Scenario**: Haneda Airport Runway Collision (JAL516 vs Coast Guard).
+  * **Setup**: Runway 34R.
+  * **Traffic**:
+      1. JAL516 (A350): Approaching on glide slope. heavy mass.
+      2. JA722A (Dash-8): Enters runway and stops.
+  * **Goal**: Verify that RIPS detects the "Runway Occupied" conflict despite the stationary obstacle.
+
+- simulation_mumbai.py
+  **Scenario**: Mumbai Airport Near-Miss (Indigo vs Air India).
+  * **Setup**: Runway 27.
+  * **Traffic**:
+      1. 6E-5053 (A320): Landing roll (slowing down).
+      2. AI-657 (A320): Takeoff roll (accelerating > 100kts).
+  * **Goal**: Verify that RIPS **INHIBITS** the "STOP" alert for Air India because it is above 80 knots (High-speed rejected takeoff risk).
+
+- simulation_austin.py
+  **Scenario**: Austin-Bergstrom Near-Miss (FedEx vs Southwest).
+  * **Setup**: Runway 18L.
+  * **Conditions**: Low Visibility (Fog, <300m RVR).
+  * **Traffic**:
+      1. FedEx 1432 (B767): CAT III Approach.
+      2. Southwest 708 (B737): Depart after cleared, rolling.
+  * **Goal**: Verify that RIPS triggers "RUNWAY OCCUPIED" despite lack of visual confirmation.
+
+- simulation.py
+  Generic simulation driver. Can be configured for stress testing with random traffic.
+
+- verify_scenarios.py
+  **Fast Verification Util**.
+  * Unlike the main simulations which run in real-time loops (sleeping for visualization), this script instantiates the scenario states *instantaneously*.
+  * **Usage**: `python verify_scenarios.py`
+  * **Checks**: Returns PASS/FAIL based on whether alerts were generated (or inhibited) as expected.
+
+- main.py
+  The standard entry point. Initializes the system components and starts the default simulation mode.
+  
+- run_demo.bat
+  Windows Batch script to launch the demo with one click.
+
+
+3. VISUALIZATION & OUTPUT
+=========================
+Files responsible for observability.
+
+- dashboard.py / dashboard_data.json
+  A lightweight visualization server. `RIPS_core` dumps the current state (aircraft positions, alerts) to `dashboard_data.json` every cycle. `dashboard.py` (if running) reads this to render a Radar-like map.
+
+- acars_alerts.log
+  Persistent audit log. Records every alert sent, including timestamp, channel used, and message content. Critical for post-incident investigation.
+
+
+4. VERIFICATION & TESTING (The "Guardrails")
+============================================
+Test suites using Python's `unittest` framework.
+
+- test_aripas_upgrade.py [NEW]
+  Targeted tests for the "System Upgrade" requirements.
+  * `test_integrity_check`: Spoofs a radar position 20m away to ensure flag is raised.
+  * `test_kinematic_ttr`: Compares linear vs quadratic prediction.
+  * `test_dynamic_rot`: Checks that Heavy A350s yield longer ROT values.
+
+- test_comprehensive.py
+  Legacy integration tests covering broader scenarios:
+  * Tailgating (Loss of Separation).
+  * Low Visibility Operations.
+  * Erratic ground vehicles.
+
+- run_tests.py
+  * Custom test runner. Ensures that test output (stdout/stderr) is captured cleanly for analysis, which standard `unittest` CLI sometimes obscures.
+
+
+5. GRACEFUL DEGRADATION (Safety Assurance)
+==========================================
+The system is designed with a "Fail-Operational" mindset. It overlays existing procedures without replacing them.
+
+- **Sensor Failure (ADS-B Loss)**:
+  If the primary ADS-B/LDACS stream fails or becomes unreliable (spoofing detected), the `FusionEngine` automatically falls back to **Radar + MLAT**.
+  * Logic: `FusionEngine._fuse()` filters out stale data (>2s old). If ADS-B stops, its weight drops to 0, and Radar takes over.
+
+- **Datalink Failure (Comms Loss)**:
+  If digital alerts (LDACS/VDL/Mode S) cannot be delivered:
+  * Fallback: **ATC Voice Communication**.
+  * The phraseology "RUNWAY OCCUPIED, GO AROUND" remains standard. The controller uses the Dashboard as a cue.
+
+- **System Failure (Server Crash)**:
+  If the ARIPAS server fails or freezes:
+  * Operations revert to **ASDE-X / A-SMGCS + RWSL** (Runway Status Lights).
+  * The system is a consultative Safety Net, not a primary control system.
