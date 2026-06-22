@@ -1,4 +1,4 @@
-# ✈️ AIPAPS (Airborne Intelligent Position Alerting & Prevention System)
+# ✈️ AIPAPS (Aircraft Incursion Prevention Automated Protection System)
 
 Welcome to the **AIPAPS / RIPS (Runway Incursion Prevention System)** project. This repository contains the source code for an advanced runway safety and conflict detection system designed to prevent airport runway incursions and near-misses. 
 
